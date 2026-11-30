@@ -807,14 +807,6 @@ void Application::StartListening() { xEventGroupSetBits(event_group_, MAIN_EVENT
 void Application::StopListening() { xEventGroupSetBits(event_group_, MAIN_EVENT_STOP_LISTENING); }
 
 void Application::HandleToggleChatEvent() {
-    // A button press may be waking the device after the countdown alarm turned
-    // the screen off; restore the backlight so the UI is visible.
-    {
-        auto backlight = Board::GetInstance().GetBacklight();
-        if (backlight != nullptr && backlight->brightness() == 0) {
-            backlight->RestoreBrightness();
-        }
-    }
     auto state = GetDeviceState();
     // A button press is a user interaction: barge in over the music.
     MusicPlayer::GetInstance().Stop();
@@ -993,13 +985,6 @@ void Application::HandleWakeWordDetectedEvent() {
     // If the countdown alarm is ringing, let the user barge in with the wake
     // word and return to idle before handling the new request.
     CountdownTimer::GetInstance().CancelRingingIfActive();
-
-    // The countdown alarm may have turned the screen off (sleep scenario).
-    // Restore backlight so the user can see the response to this wake word.
-    auto backlight = Board::GetInstance().GetBacklight();
-    if (backlight != nullptr && backlight->brightness() == 0) {
-        backlight->RestoreBrightness();
-    }
 
     auto state = GetDeviceState();
     auto wake_word = audio_service_.GetLastWakeWord();

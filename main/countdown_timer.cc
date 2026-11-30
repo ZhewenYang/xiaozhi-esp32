@@ -2,6 +2,7 @@
 
 #include "application.h"
 #include "assets/lang_config.h"
+#include "audio_service.h"
 #include "board.h"
 #include "display.h"
 #include "mcp_server.h"
@@ -9,8 +10,10 @@
 #include <esp_log.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <string>
+#include <vector>
 
 #define TAG "CountdownTimer"
 
@@ -120,6 +123,45 @@ void CountdownTimer::UpdateLabel() {
     display->SetCountdown(text);
 }
 
+void CountdownTimer::PlayBeep() {
+    auto* codec = Board::GetInstance().GetAudioCodec();
+    if (codec == nullptr) {
+        return;
+    }
+    int sample_rate = codec->output_sample_rate();
+    if (sample_rate <= 0) {
+        return;
+    }
+
+    // Two short "di-di" tones, 880 Hz, 90 ms each with a 60 ms gap.
+    // A raised-cosine envelope avoids clicks at the tone edges.
+    static constexpr double kPi = 3.14159265358979323846;
+    static constexpr double kToneHz = 880.0;
+    static constexpr int kToneMs = 90;
+    static constexpr int kGapMs = 60;
+    static constexpr float kPeak = 0.28f;
+
+    int tone_samples = sample_rate * kToneMs / 1000;
+    int gap_samples = sample_rate * kGapMs / 1000;
+    std::vector<int16_t> pcm;
+    pcm.reserve(static_cast<size_t>(tone_samples) * 2 + gap_samples);
+
+    for (int tone = 0; tone < 2; ++tone) {
+        for (int i = 0; i < tone_samples; ++i) {
+            double envelope = 0.5 * (1.0 - std::cos(2.0 * kPi * i / tone_samples));
+            double value = std::sin(2.0 * kPi * kToneHz * i / sample_rate);
+            pcm.push_back(static_cast<int16_t>(kPeak * envelope * value * 32767.0));
+        }
+        if (tone == 0) {
+            pcm.insert(pcm.end(), gap_samples, 0);
+        }
+    }
+
+    // EnqueuePlaybackPcm throttles to realtime; we are on the main task, so
+    // keep the beep short (~0.24 s) to avoid blocking other main-loop work.
+    Application::GetInstance().GetAudioService().EnqueuePlaybackPcm(std::move(pcm));
+}
+
 void CountdownTimer::Start(int seconds) {
     StopTimers();
 
@@ -133,12 +175,6 @@ void CountdownTimer::Start(int seconds) {
     ring_count_ = 0;
     phase_ = Phase::kRunning;
 
-    // Make sure the screen is on so the countdown is visible.
-    auto backlight = Board::GetInstance().GetBacklight();
-    if (backlight != nullptr && backlight->brightness() == 0) {
-        backlight->RestoreBrightness();
-    }
-
     UpdateLabel();
     esp_timer_stop(tick_timer_);
     ESP_ERROR_CHECK(esp_timer_start_periodic(tick_timer_, kTickPeriodUs));
@@ -150,6 +186,7 @@ void CountdownTimer::Cancel() {
     auto display = Board::GetInstance().GetDisplay();
     if (display != nullptr) {
         display->SetCountdown("");
+        display->SetEmotion("neutral");
     }
     auto& app = Application::GetInstance();
     if (phase_ == Phase::kRinging && app.GetDeviceState() == kDeviceStateNotifying) {
@@ -199,10 +236,6 @@ void CountdownTimer::DoTick() {
 void CountdownTimer::EnterRinging() {
     auto& app = Application::GetInstance();
 
-    // remember whether the device was asleep (idle) so we can turn the screen
-    // off again after the alarm when it was in the sleep scenario.
-    was_idle_at_alarm_ = (app.GetDeviceState() == kDeviceStateIdle);
-
     phase_ = Phase::kRinging;
     ring_count_ = 0;
 
@@ -222,7 +255,7 @@ void CountdownTimer::EnterRinging() {
     }
 
     // Play the first beep immediately, then let the ring timer continue.
-    app.PlaySound(Lang::Sounds::OGG_EXCLAMATION);
+    PlayBeep();
     ring_count_ = 1;
     esp_timer_stop(ring_timer_);
     ESP_ERROR_CHECK(esp_timer_start_periodic(ring_timer_, kRingPeriodUs));
@@ -235,8 +268,7 @@ void CountdownTimer::DoRing() {
     }
 
     ring_count_++;
-    auto& app = Application::GetInstance();
-    app.PlaySound(Lang::Sounds::OGG_EXCLAMATION);
+    PlayBeep();
 
     if (ring_count_ >= kRingCount) {
         FinishRinging();
@@ -253,16 +285,10 @@ void CountdownTimer::FinishRinging() {
 
     auto display = Board::GetInstance().GetDisplay();
     if (display != nullptr) {
+        // Countdown text disappears; return to the normal idle look.
         display->SetCountdown("");
-    }
-
-    // If the device was asleep when the alarm fired, turn the screen off after
-    // the alarm so it goes back to sleep (requirement: sleep scenario).
-    if (was_idle_at_alarm_) {
-        auto backlight = Board::GetInstance().GetBacklight();
-        if (backlight != nullptr) {
-            backlight->SetBrightness(0);
-        }
+        display->SetStatus(Lang::Strings::STANDBY);
+        display->SetEmotion("neutral");
     }
 
     phase_ = Phase::kIdle;

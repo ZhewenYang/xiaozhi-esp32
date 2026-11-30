@@ -11,9 +11,8 @@
 //   wake word -> "start a 5 minute timer" -> self.timer.start tool
 //   -> screen shows a dedicated countdown label (independent from chat/system
 //      messages, so it survives conversations and power-save mode)
-//   -> at 0: abort the current conversation, enter notifying, play an alarm for
-//      ~10s, then return to idle (and turn the screen off if the device was
-//      asleep when the alarm fired).
+//   -> at 0: abort the current conversation, enter notifying, beep for ~10s,
+//      then return to idle (screen stays on throughout; no sleep handling).
 //
 // All mutable state is touched only on the main task. esp_timer callbacks just
 // marshal work onto the main loop via Application::Schedule().
@@ -49,6 +48,7 @@ private:
     void EnterRinging();
     void FinishRinging();
     void UpdateLabel();
+    void PlayBeep();  // synthesize a short "di-di" beep as PCM (no asset file)
     void StopTimers();
 
     esp_timer_handle_t tick_timer_ = nullptr;
@@ -57,7 +57,6 @@ private:
     Phase phase_ = Phase::kIdle;
     int remaining_seconds_ = 0;
     int ring_count_ = 0;
-    bool was_idle_at_alarm_ = false;
 };
 
 #endif  // COUNTDOWN_TIMER_H_
