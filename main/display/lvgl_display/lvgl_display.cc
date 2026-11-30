@@ -308,6 +308,33 @@ void LvglDisplay::UpdateStatusBar(bool update_all) {
 
 void LvglDisplay::SetPreviewImage(std::unique_ptr<LvglImage> image) {}
 
+void LvglDisplay::SetCountdown(const char* text) {
+    if (!setup_ui_called_) {
+        return;
+    }
+    DisplayLockGuard lock(this);
+    if (countdown_label_ == nullptr) {
+        auto screen = lv_screen_active();
+        auto theme = static_cast<LvglTheme*>(current_theme_);
+        countdown_label_ = lv_label_create(screen);
+        if (theme != nullptr && theme->text_font() != nullptr) {
+            lv_obj_set_style_text_font(countdown_label_, theme->text_font()->font(), 0);
+            lv_obj_set_style_text_color(countdown_label_, theme->text_color(), 0);
+        }
+        lv_obj_set_width(countdown_label_, LV_HOR_RES * 0.9);
+        lv_obj_set_style_text_align(countdown_label_, LV_TEXT_ALIGN_CENTER, 0);
+        // Sit just below the top status bar, above the centered emoji/image.
+        lv_obj_align(countdown_label_, LV_ALIGN_TOP_MID, 0, LV_HOR_RES / 6);
+        lv_obj_add_flag(countdown_label_, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (text == nullptr || text[0] == '\0') {
+        lv_obj_add_flag(countdown_label_, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_label_set_text(countdown_label_, text);
+        lv_obj_remove_flag(countdown_label_, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
 void LvglDisplay::SetPowerSaveMode(bool on) {
     if (on) {
         SetChatMessage("system", "");

@@ -46,6 +46,10 @@ public:
     virtual void SetEmotion(const char* emotion);
     virtual void SetChatMessage(const char* role, const char* content);
     virtual void ClearChatMessages();
+    // Independent countdown label. Pass nullptr or "" to hide it. Unlike chat
+    // messages and the system message, this stays visible across state changes,
+    // power-save mode and ongoing conversations.
+    virtual void SetCountdown(const char* text) { (void)text; }
     virtual void SetTheme(Theme* theme);
     virtual Theme* GetTheme() { return current_theme_; }
     virtual void UpdateStatusBar(bool update_all = false);
