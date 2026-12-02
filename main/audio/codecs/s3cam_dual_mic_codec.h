@@ -14,8 +14,11 @@
 //   mic B: L/R -> VDD (right slot)
 //   SCK/WS/SD are wired in parallel to the existing mic pins.
 // I2S1 is RX-only (stereo). I2S0 stays TX-only for the speaker.
-// A software copy of the playback stream is appended as a third channel so
-// the AFE sees "MMR" and can run device-side AEC without any echo on the mic.
+// v46: only mic A (left) is fed, plus a software copy of the playback stream
+// as channel 2 -> the AFE sees "MR" and uses the proven single-mic AEC path.
+// The "MMR" dual-mic beamforming (v43-v45) is suspected of reinforcing the
+// speaker echo (self-interruption), so mic B is dropped from the AFE input
+// while remaining wired and measured in diagnostics for future use.
 class S3CamDualMicCodec : public AudioCodec {
 public:
     S3CamDualMicCodec(int input_sample_rate, int output_sample_rate,

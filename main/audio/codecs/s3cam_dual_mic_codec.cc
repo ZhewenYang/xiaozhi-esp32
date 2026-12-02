@@ -15,7 +15,13 @@ S3CamDualMicCodec::S3CamDualMicCodec(int input_sample_rate, int output_sample_ra
                                      gpio_num_t mic_sck, gpio_num_t mic_ws, gpio_num_t mic_din,
                                      gpio_num_t spk_bclk, gpio_num_t spk_ws, gpio_num_t spk_dout) {
     input_reference_ = true;
-    input_channels_ = 3;  // mic A (left), mic B (right), playback reference
+    // v46: feed a SINGLE mic + playback reference so the AFE sees "MR" and uses
+    // the proven single-mic AEC path. The dual-mic "MMR" beamforming (v43-v45)
+    // is suspect for the "XiaoZhi interrupted by its own TTS echo" symptom:
+    // two mics sharing one I2S bus (L/R pin selects slot) may not be phase/time
+    // aligned, so beamforming can reinforce rather than cancel the speaker echo.
+    // Mic B stays wired and is still measured in diagnostics, but is not fed.
+    input_channels_ = 2;  // mic A (left) + playback reference
     output_channels_ = 1;
     input_sample_rate_ = input_sample_rate;
     output_sample_rate_ = output_sample_rate;
@@ -84,7 +90,7 @@ S3CamDualMicCodec::S3CamDualMicCodec(int input_sample_rate, int output_sample_ra
     std_cfg.gpio_cfg.din = mic_din;
     ESP_ERROR_CHECK(i2s_channel_init_std_mode(rx_handle_, &std_cfg));
 
-    ESP_LOGI(TAG, "Created: 2 mics on shared I2S bus + playback ref, %d Hz in / %d Hz out",
+    ESP_LOGI(TAG, "Created: 1 mic (A/left) + playback ref (single-mic AEC), %d Hz in / %d Hz out",
              input_sample_rate_, output_sample_rate_);
 }
 
@@ -143,11 +149,13 @@ int S3CamDualMicCodec::Read(int16_t* dest, int samples) {
     int written = 0;
     int64_t sum_a = 0, sum_b = 0;
     int level_frames = 0;
+    // v46: emit only [mic A, playback ref] per frame -> AFE input "MR".
+    // The I2S bus is still read as stereo (both slots arrive), but mic B is
+    // dropped from the AFE input; we keep its RMS in the log for reference.
     for (int i = 0; i + 1 < slots && written + input_channels_ <= samples; i += 2) {
         const int32_t a = raw[i] >> 12;      // mic A, left slot (L/R -> GND)
-        const int32_t b = raw[i + 1] >> 12;  // mic B, right slot (L/R -> VDD)
+        const int32_t b = raw[i + 1] >> 12;  // mic B, right slot (L/R -> VDD) - diag only
         dest[written++] = (a > INT16_MAX) ? INT16_MAX : (a < -INT16_MAX) ? -INT16_MAX : (int16_t)a;
-        dest[written++] = (b > INT16_MAX) ? INT16_MAX : (b < -INT16_MAX) ? -INT16_MAX : (int16_t)b;
         dest[written++] = (ref_read_pos_ < ref_write_pos_) ? ref_buffer_[ref_read_pos_++] : 0;
         sum_a += (int64_t)a * a;
         sum_b += (int64_t)b * b;
