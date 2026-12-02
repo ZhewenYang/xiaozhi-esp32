@@ -36,6 +36,8 @@ private:
     std::vector<int16_t> ref_buffer_;
     size_t ref_read_pos_ = 0;
     size_t ref_write_pos_ = 0;
+    int ref_decimate_phase_ = 0;  // 24k -> 16k playback reference decimation
+    uint32_t log_frame_count_ = 0;
 };
 
 #endif

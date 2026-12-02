@@ -141,15 +141,30 @@ int S3CamDualMicCodec::Read(int16_t* dest, int samples) {
 
     std::lock_guard<std::mutex> ref_lock(ref_mutex_);
     int written = 0;
+    int64_t sum_a = 0, sum_b = 0;
+    int level_frames = 0;
     for (int i = 0; i + 1 < slots && written + input_channels_ <= samples; i += 2) {
         const int32_t a = raw[i] >> 12;      // mic A, left slot (L/R -> GND)
         const int32_t b = raw[i + 1] >> 12;  // mic B, right slot (L/R -> VDD)
         dest[written++] = (a > INT16_MAX) ? INT16_MAX : (a < -INT16_MAX) ? -INT16_MAX : (int16_t)a;
         dest[written++] = (b > INT16_MAX) ? INT16_MAX : (b < -INT16_MAX) ? -INT16_MAX : (int16_t)b;
         dest[written++] = (ref_read_pos_ < ref_write_pos_) ? ref_buffer_[ref_read_pos_++] : 0;
+        sum_a += (int64_t)a * a;
+        sum_b += (int64_t)b * b;
+        ++level_frames;
     }
     if (ref_read_pos_ == ref_write_pos_) {
         ref_read_pos_ = ref_write_pos_ = 0;
+    }
+
+    // Diagnostics: log mic levels every ~2s so we can confirm both mics work
+    // and see whether AEC has a live reference during playback.
+    if (level_frames > 0 && ++log_frame_count_ >= 200) {
+        log_frame_count_ = 0;
+        const int rms_a = (int)sqrt((double)sum_a / level_frames);
+        const int rms_b = (int)sqrt((double)sum_b / level_frames);
+        ESP_LOGI(TAG, "micA rms=%d micB rms=%d ref_pending=%u", rms_a, rms_b,
+                 (unsigned)(ref_write_pos_ - ref_read_pos_));
     }
     return written;
 }
@@ -181,8 +196,18 @@ int S3CamDualMicCodec::Write(const int16_t* data, int samples) {
 
     {
         std::lock_guard<std::mutex> ref_lock(ref_mutex_);
-        if (ref_write_pos_ - ref_read_pos_ + samples > ref_buffer_.size()) {
-            const size_t overflow = ref_write_pos_ + samples - ref_buffer_.size();
+        // Playback is 24 kHz, AFE reference must be 16 kHz. Keep 2 of every 3
+        // samples (simple decimation), matching the mic channel sample rate.
+        size_t ref_count = 0;
+        for (int i = 0; i < samples; ++i) {
+            ref_decimate_phase_ += 2;
+            if (ref_decimate_phase_ >= 3) {
+                ref_decimate_phase_ -= 3;
+                ref_data[ref_count++] = ref_data[i];
+            }
+        }
+        if (ref_write_pos_ - ref_read_pos_ + ref_count > ref_buffer_.size()) {
+            const size_t overflow = ref_write_pos_ + ref_count - ref_buffer_.size();
             ref_read_pos_ = std::max(ref_read_pos_, overflow);
         }
         if (ref_read_pos_ > 0) {
@@ -193,8 +218,8 @@ int S3CamDualMicCodec::Write(const int16_t* data, int samples) {
             ref_write_pos_ -= ref_read_pos_;
             ref_read_pos_ = 0;
         }
-        memcpy(ref_buffer_.data() + ref_write_pos_, ref_data.data(), samples * sizeof(int16_t));
-        ref_write_pos_ += samples;
+        memcpy(ref_buffer_.data() + ref_write_pos_, ref_data.data(), ref_count * sizeof(int16_t));
+        ref_write_pos_ += ref_count;
     }
 
     return bytes_written / sizeof(int32_t);

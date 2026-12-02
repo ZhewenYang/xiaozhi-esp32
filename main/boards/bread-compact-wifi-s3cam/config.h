@@ -5,9 +5,10 @@
 #include <driver/uart.h>
 
 #define AUDIO_INPUT_SAMPLE_RATE  16000
-// v43: mics are on I2S1 (16 kHz), speaker on I2S0. The software playback
-// reference is captured at the mic rate so it stays aligned with the AFE.
-#define AUDIO_OUTPUT_SAMPLE_RATE 16000
+// v44: restore 24 kHz output so server TTS (24 kHz Opus) plays without a
+// per-frame resample. The dual-mic codec downsamples playback to 16 kHz
+// internally for the AEC reference channel.
+#define AUDIO_OUTPUT_SAMPLE_RATE 24000
 
 // 如果使用 Duplex I2S 模式，请注释下面一行
 #define AUDIO_I2S_METHOD_SIMPLEX
