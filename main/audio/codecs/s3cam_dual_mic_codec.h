@@ -33,6 +33,7 @@ private:
     i2s_chan_handle_t mic_a_rx_handle_ = nullptr;
 
     std::mutex data_if_mutex_;
+    std::mutex ref_mutex_;
     std::vector<int16_t> ref_buffer_;
     size_t ref_read_pos_ = 0;
     size_t ref_write_pos_ = 0;
