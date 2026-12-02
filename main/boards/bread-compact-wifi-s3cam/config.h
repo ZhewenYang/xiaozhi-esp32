@@ -5,7 +5,9 @@
 #include <driver/uart.h>
 
 #define AUDIO_INPUT_SAMPLE_RATE  16000
-#define AUDIO_OUTPUT_SAMPLE_RATE 24000
+// v42: I2S0 runs duplex (speaker TX + mic B RX), so both sides must share
+// one clock. The AFE playback reference is captured at 16 kHz as well.
+#define AUDIO_OUTPUT_SAMPLE_RATE 16000
 
 // 如果使用 Duplex I2S 模式，请注释下面一行
 #define AUDIO_I2S_METHOD_SIMPLEX
@@ -18,6 +20,9 @@
 #define AUDIO_I2S_SPK_GPIO_DOUT GPIO_NUM_39
 #define AUDIO_I2S_SPK_GPIO_BCLK GPIO_NUM_40
 #define AUDIO_I2S_SPK_GPIO_LRCK GPIO_NUM_41
+
+// v42: mic B shares the speaker BCLK/LRCK on I2S0; its SD/DOUT goes to GPIO35.
+#define AUDIO_I2S_MIC_B_GPIO_DIN GPIO_NUM_35
 
 #else
 
