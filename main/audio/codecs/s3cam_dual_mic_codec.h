@@ -9,17 +9,18 @@
 #include <mutex>
 #include <vector>
 
-// I2S0: speaker TX + mic B RX (duplex, shared BCLK/WS)
-// I2S1: mic A RX
-// Output frame layout fed to AFE: [micA, micB, playback_reference]
-// AFE sees "MMR" (2 mics + 1 ref) so device-side AEC can cancel the speaker
-// signal while beam-forming on the two microphones.
+// Two INMP441-class I2S mics share ONE I2S bus:
+//   mic A: L/R -> GND (left slot)
+//   mic B: L/R -> VDD (right slot)
+//   SCK/WS/SD are wired in parallel to the existing mic pins.
+// I2S1 is RX-only (stereo). I2S0 stays TX-only for the speaker.
+// A software copy of the playback stream is appended as a third channel so
+// the AFE sees "MMR" and can run device-side AEC without any echo on the mic.
 class S3CamDualMicCodec : public AudioCodec {
 public:
     S3CamDualMicCodec(int input_sample_rate, int output_sample_rate,
-                      gpio_num_t mic_a_sck, gpio_num_t mic_a_ws, gpio_num_t mic_a_din,
-                      gpio_num_t spk_bclk, gpio_num_t spk_ws, gpio_num_t spk_dout,
-                      gpio_num_t mic_b_din);
+                      gpio_num_t mic_sck, gpio_num_t mic_ws, gpio_num_t mic_din,
+                      gpio_num_t spk_bclk, gpio_num_t spk_ws, gpio_num_t spk_dout);
     virtual ~S3CamDualMicCodec();
 
     virtual void EnableInput(bool enable) override;
@@ -30,8 +31,6 @@ protected:
     virtual int Write(const int16_t* data, int samples) override;
 
 private:
-    i2s_chan_handle_t mic_a_rx_handle_ = nullptr;
-
     std::mutex data_if_mutex_;
     std::mutex ref_mutex_;
     std::vector<int16_t> ref_buffer_;

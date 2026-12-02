@@ -189,15 +189,16 @@ public:
     }
 
     virtual AudioCodec* GetAudioCodec() override {
-        // v42: mic A stays on I2S1 (GPIO2/1/42). Mic B joins the speaker on I2S0
-        // (GPIO40/41 clocks, GPIO35 data). The third channel is a software
-        // copy of the playback stream, enabling device-side AEC so TTS echo
-        // no longer triggers a false barge-in.
+        // v43: two INMP441-class mics share ONE I2S bus on I2S1 (GPIO2/1/42):
+        // mic A has L/R -> GND (left slot), mic B has L/R -> VDD (right slot).
+        // I2S0 stays TX-only for the speaker. This avoids GPIO33-37 entirely,
+        // which are reserved by the N16R8 module's octal PSRAM.
+        // The third channel is a software copy of the playback stream so the
+        // AFE can run device-side AEC and ignore TTS echo.
         static S3CamDualMicCodec audio_codec(
             AUDIO_INPUT_SAMPLE_RATE, AUDIO_OUTPUT_SAMPLE_RATE,
             AUDIO_I2S_MIC_GPIO_SCK, AUDIO_I2S_MIC_GPIO_WS, AUDIO_I2S_MIC_GPIO_DIN,
-            AUDIO_I2S_SPK_GPIO_BCLK, AUDIO_I2S_SPK_GPIO_LRCK, AUDIO_I2S_SPK_GPIO_DOUT,
-            AUDIO_I2S_MIC_B_GPIO_DIN);
+            AUDIO_I2S_SPK_GPIO_BCLK, AUDIO_I2S_SPK_GPIO_LRCK, AUDIO_I2S_SPK_GPIO_DOUT);
         return &audio_codec;
     }
 

@@ -12,18 +12,15 @@
 static constexpr size_t kRefBufferSamples = 8192;
 
 S3CamDualMicCodec::S3CamDualMicCodec(int input_sample_rate, int output_sample_rate,
-                                     gpio_num_t mic_a_sck, gpio_num_t mic_a_ws, gpio_num_t mic_a_din,
-                                     gpio_num_t spk_bclk, gpio_num_t spk_ws, gpio_num_t spk_dout,
-                                     gpio_num_t mic_b_din) {
-    duplex_ = true;
+                                     gpio_num_t mic_sck, gpio_num_t mic_ws, gpio_num_t mic_din,
+                                     gpio_num_t spk_bclk, gpio_num_t spk_ws, gpio_num_t spk_dout) {
     input_reference_ = true;
-    input_channels_ = 3;  // mic A, mic B, playback reference
+    input_channels_ = 3;  // mic A (left), mic B (right), playback reference
     output_channels_ = 1;
     input_sample_rate_ = input_sample_rate;
     output_sample_rate_ = output_sample_rate;
     ref_buffer_.resize(kRefBufferSamples);
 
-    // I2S0 runs duplex: speaker TX and mic B RX share BCLK/WS.
     i2s_chan_config_t chan_cfg = {
         .id = XIAOZHI_I2S_PORT(0),
         .role = I2S_ROLE_MASTER,
@@ -33,7 +30,8 @@ S3CamDualMicCodec::S3CamDualMicCodec(int input_sample_rate, int output_sample_ra
         .auto_clear_before_cb = false,
         .intr_priority = 0,
     };
-    ESP_ERROR_CHECK(i2s_new_channel(&chan_cfg, &tx_handle_, &rx_handle_));
+    // I2S0: speaker TX only (simplex), on the board's original speaker pins.
+    ESP_ERROR_CHECK(i2s_new_channel(&chan_cfg, &tx_handle_, nullptr));
 
     i2s_std_config_t std_cfg = {
         .clk_cfg = {
@@ -63,7 +61,7 @@ S3CamDualMicCodec::S3CamDualMicCodec(int input_sample_rate, int output_sample_ra
             .bclk = spk_bclk,
             .ws = spk_ws,
             .dout = spk_dout,
-            .din = mic_b_din,
+            .din = I2S_GPIO_UNUSED,
             .invert_flags = {
                 .mclk_inv = false,
                 .bclk_inv = false,
@@ -72,25 +70,25 @@ S3CamDualMicCodec::S3CamDualMicCodec(int input_sample_rate, int output_sample_ra
         },
     };
     ESP_ERROR_CHECK(i2s_channel_init_std_mode(tx_handle_, &std_cfg));
+
+    // I2S1: RX-only stereo. Both mics share SCK/WS/SD; L/R pin selects slot.
+    chan_cfg.id = XIAOZHI_I2S_PORT(1);
+    ESP_ERROR_CHECK(i2s_new_channel(&chan_cfg, nullptr, &rx_handle_));
+
+    std_cfg.clk_cfg.sample_rate_hz = (uint32_t)input_sample_rate_;
+    std_cfg.slot_cfg.slot_mode = I2S_SLOT_MODE_STEREO;
+    std_cfg.slot_cfg.slot_mask = I2S_STD_SLOT_BOTH;
+    std_cfg.gpio_cfg.bclk = mic_sck;
+    std_cfg.gpio_cfg.ws = mic_ws;
+    std_cfg.gpio_cfg.dout = I2S_GPIO_UNUSED;
+    std_cfg.gpio_cfg.din = mic_din;
     ESP_ERROR_CHECK(i2s_channel_init_std_mode(rx_handle_, &std_cfg));
 
-    // I2S1: mic A on its original pins.
-    chan_cfg.id = XIAOZHI_I2S_PORT(1);
-    ESP_ERROR_CHECK(i2s_new_channel(&chan_cfg, nullptr, &mic_a_rx_handle_));
-    std_cfg.gpio_cfg.bclk = mic_a_sck;
-    std_cfg.gpio_cfg.ws = mic_a_ws;
-    std_cfg.gpio_cfg.dout = I2S_GPIO_UNUSED;
-    std_cfg.gpio_cfg.din = mic_a_din;
-    ESP_ERROR_CHECK(i2s_channel_init_std_mode(mic_a_rx_handle_, &std_cfg));
-
-    ESP_LOGI(TAG, "Created: 2 mics + playback ref, %d Hz in / %d Hz out",
+    ESP_LOGI(TAG, "Created: 2 mics on shared I2S bus + playback ref, %d Hz in / %d Hz out",
              input_sample_rate_, output_sample_rate_);
 }
 
 S3CamDualMicCodec::~S3CamDualMicCodec() {
-    if (mic_a_rx_handle_ != nullptr) {
-        i2s_channel_disable(mic_a_rx_handle_);
-    }
     if (rx_handle_ != nullptr) {
         i2s_channel_disable(rx_handle_);
     }
@@ -105,10 +103,8 @@ void S3CamDualMicCodec::EnableInput(bool enable) {
         return;
     }
     if (enable) {
-        ESP_ERROR_CHECK(i2s_channel_enable(mic_a_rx_handle_));
         ESP_ERROR_CHECK(i2s_channel_enable(rx_handle_));
     } else {
-        ESP_ERROR_CHECK(i2s_channel_disable(mic_a_rx_handle_));
         ESP_ERROR_CHECK(i2s_channel_disable(rx_handle_));
     }
     AudioCodec::EnableInput(enable);
@@ -134,24 +130,20 @@ int S3CamDualMicCodec::Read(int16_t* dest, int samples) {
         return 0;
     }
 
-    std::vector<int32_t> buf_a(frames), buf_b(frames);
-    size_t bytes_a = 0, bytes_b = 0;
-    if (i2s_channel_read(mic_a_rx_handle_, buf_a.data(), frames * sizeof(int32_t),
-                         &bytes_a, kReadTimeoutMs) != ESP_OK ||
-        i2s_channel_read(rx_handle_, buf_b.data(), frames * sizeof(int32_t),
-                         &bytes_b, kReadTimeoutMs) != ESP_OK) {
+    // Stereo I2S delivers [left, right, left, right, ...] as 32-bit slots.
+    std::vector<int32_t> raw(frames * 2);
+    size_t bytes_read = 0;
+    if (i2s_channel_read(rx_handle_, raw.data(), raw.size() * sizeof(int32_t),
+                         &bytes_read, kReadTimeoutMs) != ESP_OK) {
         return 0;
     }
-
-    const int n_a = bytes_a / sizeof(int32_t);
-    const int n_b = bytes_b / sizeof(int32_t);
-    const int n = std::min(n_a, n_b);
+    const int slots = bytes_read / sizeof(int32_t);
 
     std::lock_guard<std::mutex> ref_lock(ref_mutex_);
     int written = 0;
-    for (int i = 0; i < n; ++i) {
-        const int32_t a = buf_a[i] >> 12;
-        const int32_t b = buf_b[i] >> 12;
+    for (int i = 0; i + 1 < slots && written + input_channels_ <= samples; i += 2) {
+        const int32_t a = raw[i] >> 12;      // mic A, left slot (L/R -> GND)
+        const int32_t b = raw[i + 1] >> 12;  // mic B, right slot (L/R -> VDD)
         dest[written++] = (a > INT16_MAX) ? INT16_MAX : (a < -INT16_MAX) ? -INT16_MAX : (int16_t)a;
         dest[written++] = (b > INT16_MAX) ? INT16_MAX : (b < -INT16_MAX) ? -INT16_MAX : (int16_t)b;
         dest[written++] = (ref_read_pos_ < ref_write_pos_) ? ref_buffer_[ref_read_pos_++] : 0;
@@ -179,7 +171,6 @@ int S3CamDualMicCodec::Write(const int16_t* data, int samples) {
             value = static_cast<int32_t>(temp);
         }
         buffer[i] = value;
-        // The AFE needs what actually reaches the DAC, i.e. after volume scaling.
         const int32_t ref = value >> 16;
         ref_data[i] = (ref > INT16_MAX) ? INT16_MAX : (ref < -INT16_MAX) ? -INT16_MAX : (int16_t)ref;
     }
