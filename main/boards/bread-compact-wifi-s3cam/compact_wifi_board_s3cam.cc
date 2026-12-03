@@ -189,6 +189,7 @@ public:
     }
 
     // v49-diag: UDP audio dump for AEC alignment analysis
+    // v50: mic headroom to prevent echo clipping
     virtual AudioCodec* GetAudioCodec() override {
         // v43/v47: two INMP441-class mics share ONE I2S bus on I2S1 (GPIO2/1/42):
         // mic A has L/R -> GND (left slot), mic B has L/R -> VDD (right slot).

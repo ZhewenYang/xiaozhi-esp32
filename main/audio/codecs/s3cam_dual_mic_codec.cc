@@ -153,8 +153,13 @@ int S3CamDualMicCodec::Read(int16_t* dest, int samples) {
     // The I2S bus is still read as stereo (both slots arrive), but mic B is
     // dropped from the AFE input; we keep its RMS in the log for reference.
     for (int i = 0; i + 1 < slots && written + input_channels_ <= samples; i += 2) {
-        const int32_t a = raw[i] >> 12;      // mic A, left slot (L/R -> GND)
-        const int32_t b = raw[i + 1] >> 12;  // mic B, right slot (L/R -> VDD) - diag only
+        // v50: 4x headroom. UDP capture showed 8.2% of mic samples clip at
+        // full scale while the speaker is active (vs 0.4% when idle).
+        // Clipped echo is non-linear distortion that AEC cannot cancel -
+        // this is the real cause of self-interruption. AFE AGC restores
+        // the level for near-mic speech.
+        const int32_t a = raw[i] >> 14;      // mic A, left slot (L/R -> GND)
+        const int32_t b = raw[i + 1] >> 14;  // mic B, right slot (L/R -> VDD) - diag only
         dest[written++] = (a > INT16_MAX) ? INT16_MAX : (a < -INT16_MAX) ? -INT16_MAX : (int16_t)a;
         dest[written++] = (ref_read_pos_ < ref_write_pos_) ? ref_buffer_[ref_read_pos_++] : 0;
         sum_a += (int64_t)a * a;
