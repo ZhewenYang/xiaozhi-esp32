@@ -180,6 +180,7 @@ int S3CamDualMicCodec::Read(int16_t* dest, int samples) {
 int S3CamDualMicCodec::Write(const int16_t* data, int samples) {
     std::lock_guard<std::mutex> lock(data_if_mutex_);
     std::vector<int32_t> buffer(samples);
+    std::vector<int16_t> ref_data(samples);
 
     const int32_t volume_factor = (int32_t)(pow(double(output_volume_) / 100.0, 2) * 65536);
     for (int i = 0; i < samples; ++i) {
@@ -193,6 +194,14 @@ int S3CamDualMicCodec::Write(const int16_t* data, int samples) {
             value = static_cast<int32_t>(temp);
         }
         buffer[i] = value;
+        // v48: the AEC reference must be the POST-VOLUME signal actually sent
+        // to the speaker. This board applies volume in software (default 70
+        // => x0.49); official box-lite stores raw data only because its volume
+        // is set in hardware on the ES8156 codec. v47 stored raw full-scale
+        // data, making the ref ~2x the real echo so the AEC could not cancel
+        // it (self-interruption, worst on short utterances before convergence).
+        const int32_t ref = value >> 16;
+        ref_data[i] = (ref > INT16_MAX) ? INT16_MAX : (ref < -INT16_MAX) ? -INT16_MAX : (int16_t)ref;
     }
 
     size_t bytes_written = 0;
@@ -201,10 +210,9 @@ int S3CamDualMicCodec::Write(const int16_t* data, int samples) {
 
     {
         std::lock_guard<std::mutex> ref_lock(ref_mutex_);
-        // v47: store the ORIGINAL playback samples verbatim (official
-        // box-lite style). Input and output are both 24 kHz now, so the
-        // reference is 1:1 with the mic and needs no decimation. AudioService
-        // resamples the mic+ref pair together down to 16 kHz for the AFE.
+        // v48: input and output are both 24 kHz -> reference is 1:1 with the
+        // mic, no decimation. AudioService resamples mic+ref together to the
+        // 16 kHz the AFE requires.
         if (ref_write_pos_ - ref_read_pos_ + samples > ref_buffer_.size()) {
             const size_t overflow = ref_write_pos_ + samples - ref_buffer_.size();
             ref_read_pos_ = std::max(ref_read_pos_, overflow);
@@ -217,7 +225,7 @@ int S3CamDualMicCodec::Write(const int16_t* data, int samples) {
             ref_write_pos_ -= ref_read_pos_;
             ref_read_pos_ = 0;
         }
-        memcpy(ref_buffer_.data() + ref_write_pos_, data, samples * sizeof(int16_t));
+        memcpy(ref_buffer_.data() + ref_write_pos_, ref_data.data(), samples * sizeof(int16_t));
         ref_write_pos_ += samples;
     }
 

@@ -19,9 +19,10 @@
 // The "MMR" dual-mic beamforming (v43-v45) is suspected of reinforcing the
 // speaker echo (self-interruption), so mic B is dropped from the AFE input
 // while remaining wired and measured in diagnostics for future use.
-// Input and output both run at 24 kHz (aligned with the official box-lite
-// codec): the reference is stored verbatim and stays 1:1 with the mic, no
-// decimation. AudioService resamples both channels to 16 kHz for the AFE.
+// Input and output both run at 24 kHz: the reference stays 1:1 with the mic,
+// no decimation, and AudioService resamples both channels to 16 kHz for the
+// AFE. The reference is the POST-VOLUME playback signal (v48): volume is
+// applied in software on this board, unlike box-lite's hardware codec volume.
 class S3CamDualMicCodec : public AudioCodec {
 public:
     S3CamDualMicCodec(int input_sample_rate, int output_sample_rate,

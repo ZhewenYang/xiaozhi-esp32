@@ -197,9 +197,11 @@ public:
         // playback stream as channel 2 -> "MR" and the proven single-mic AEC.
         // The dual-mic "MMR" beamforming (v43-v45) is suspected of reinforcing
         // the TTS echo (self-interruption), so mic B is no longer fed.
-        // Input/output both 24 kHz (official box-lite alignment): the AEC ref
-        // is stored verbatim, 1:1 with the mic, and AudioService resamples the
-        // mic+ref pair to 16 kHz for the AFE. No software decimation needed.
+        // Input/output both 24 kHz: the AEC ref is 1:1 with the mic (no
+        // decimation) and AudioService resamples mic+ref to 16 kHz for the AFE.
+        // v48: the ref is captured AFTER software volume (default 70 -> x0.49),
+        // matching the real speaker signal; box-lite stores raw only because
+        // its volume is hardware-controlled on the ES8156 codec.
         static S3CamDualMicCodec audio_codec(
             AUDIO_INPUT_SAMPLE_RATE, AUDIO_OUTPUT_SAMPLE_RATE,
             AUDIO_I2S_MIC_GPIO_SCK, AUDIO_I2S_MIC_GPIO_WS, AUDIO_I2S_MIC_GPIO_DIN,
