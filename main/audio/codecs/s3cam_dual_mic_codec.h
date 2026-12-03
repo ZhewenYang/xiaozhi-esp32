@@ -14,11 +14,14 @@
 //   mic B: L/R -> VDD (right slot)
 //   SCK/WS/SD are wired in parallel to the existing mic pins.
 // I2S1 is RX-only (stereo). I2S0 stays TX-only for the speaker.
-// v46: only mic A (left) is fed, plus a software copy of the playback stream
+// v47: only mic A (left) is fed, plus a software copy of the playback stream
 // as channel 2 -> the AFE sees "MR" and uses the proven single-mic AEC path.
 // The "MMR" dual-mic beamforming (v43-v45) is suspected of reinforcing the
 // speaker echo (self-interruption), so mic B is dropped from the AFE input
 // while remaining wired and measured in diagnostics for future use.
+// Input and output both run at 24 kHz (aligned with the official box-lite
+// codec): the reference is stored verbatim and stays 1:1 with the mic, no
+// decimation. AudioService resamples both channels to 16 kHz for the AFE.
 class S3CamDualMicCodec : public AudioCodec {
 public:
     S3CamDualMicCodec(int input_sample_rate, int output_sample_rate,
@@ -39,7 +42,6 @@ private:
     std::vector<int16_t> ref_buffer_;
     size_t ref_read_pos_ = 0;
     size_t ref_write_pos_ = 0;
-    int ref_decimate_phase_ = 0;  // 24k -> 16k playback reference decimation
     uint32_t log_frame_count_ = 0;
 };
 

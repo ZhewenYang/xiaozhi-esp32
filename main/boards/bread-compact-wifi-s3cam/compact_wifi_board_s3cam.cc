@@ -189,14 +189,17 @@ public:
     }
 
     virtual AudioCodec* GetAudioCodec() override {
-        // v43/v46: two INMP441-class mics share ONE I2S bus on I2S1 (GPIO2/1/42):
+        // v43/v47: two INMP441-class mics share ONE I2S bus on I2S1 (GPIO2/1/42):
         // mic A has L/R -> GND (left slot), mic B has L/R -> VDD (right slot).
         // I2S0 stays TX-only for the speaker. This avoids GPIO33-37 entirely,
         // which are reserved by the N16R8 module's octal PSRAM.
-        // v46: only mic A (left) is fed to the AFE, plus a software copy of the
+        // v47: only mic A (left) is fed to the AFE, plus a software copy of the
         // playback stream as channel 2 -> "MR" and the proven single-mic AEC.
         // The dual-mic "MMR" beamforming (v43-v45) is suspected of reinforcing
         // the TTS echo (self-interruption), so mic B is no longer fed.
+        // Input/output both 24 kHz (official box-lite alignment): the AEC ref
+        // is stored verbatim, 1:1 with the mic, and AudioService resamples the
+        // mic+ref pair to 16 kHz for the AFE. No software decimation needed.
         static S3CamDualMicCodec audio_codec(
             AUDIO_INPUT_SAMPLE_RATE, AUDIO_OUTPUT_SAMPLE_RATE,
             AUDIO_I2S_MIC_GPIO_SCK, AUDIO_I2S_MIC_GPIO_WS, AUDIO_I2S_MIC_GPIO_DIN,

@@ -8,8 +8,8 @@
 
 #define TAG "S3CamDualMicCodec"
 
-// 512 ms of 16 kHz playback reference; plenty for the AFE delay estimator.
-static constexpr size_t kRefBufferSamples = 8192;
+// 512 ms of 24 kHz playback reference; plenty for the AFE delay estimator.
+static constexpr size_t kRefBufferSamples = 12288;
 
 S3CamDualMicCodec::S3CamDualMicCodec(int input_sample_rate, int output_sample_rate,
                                      gpio_num_t mic_sck, gpio_num_t mic_ws, gpio_num_t mic_din,
@@ -90,7 +90,7 @@ S3CamDualMicCodec::S3CamDualMicCodec(int input_sample_rate, int output_sample_ra
     std_cfg.gpio_cfg.din = mic_din;
     ESP_ERROR_CHECK(i2s_channel_init_std_mode(rx_handle_, &std_cfg));
 
-    ESP_LOGI(TAG, "Created: 1 mic (A/left) + playback ref (single-mic AEC), %d Hz in / %d Hz out",
+    ESP_LOGI(TAG, "Created: 1 mic (A/left) + playback ref (single-mic AEC), %d Hz in / %d Hz out (aligned rates)",
              input_sample_rate_, output_sample_rate_);
 }
 
@@ -149,7 +149,7 @@ int S3CamDualMicCodec::Read(int16_t* dest, int samples) {
     int written = 0;
     int64_t sum_a = 0, sum_b = 0;
     int level_frames = 0;
-    // v46: emit only [mic A, playback ref] per frame -> AFE input "MR".
+    // v47: emit only [mic A, playback ref] per frame -> AFE input "MR".
     // The I2S bus is still read as stereo (both slots arrive), but mic B is
     // dropped from the AFE input; we keep its RMS in the log for reference.
     for (int i = 0; i + 1 < slots && written + input_channels_ <= samples; i += 2) {
@@ -180,7 +180,6 @@ int S3CamDualMicCodec::Read(int16_t* dest, int samples) {
 int S3CamDualMicCodec::Write(const int16_t* data, int samples) {
     std::lock_guard<std::mutex> lock(data_if_mutex_);
     std::vector<int32_t> buffer(samples);
-    std::vector<int16_t> ref_data(samples);
 
     const int32_t volume_factor = (int32_t)(pow(double(output_volume_) / 100.0, 2) * 65536);
     for (int i = 0; i < samples; ++i) {
@@ -194,8 +193,6 @@ int S3CamDualMicCodec::Write(const int16_t* data, int samples) {
             value = static_cast<int32_t>(temp);
         }
         buffer[i] = value;
-        const int32_t ref = value >> 16;
-        ref_data[i] = (ref > INT16_MAX) ? INT16_MAX : (ref < -INT16_MAX) ? -INT16_MAX : (int16_t)ref;
     }
 
     size_t bytes_written = 0;
@@ -204,18 +201,12 @@ int S3CamDualMicCodec::Write(const int16_t* data, int samples) {
 
     {
         std::lock_guard<std::mutex> ref_lock(ref_mutex_);
-        // Playback is 24 kHz, AFE reference must be 16 kHz. Keep 2 of every 3
-        // samples (simple decimation), matching the mic channel sample rate.
-        size_t ref_count = 0;
-        for (int i = 0; i < samples; ++i) {
-            ref_decimate_phase_ += 2;
-            if (ref_decimate_phase_ >= 3) {
-                ref_decimate_phase_ -= 3;
-                ref_data[ref_count++] = ref_data[i];
-            }
-        }
-        if (ref_write_pos_ - ref_read_pos_ + ref_count > ref_buffer_.size()) {
-            const size_t overflow = ref_write_pos_ + ref_count - ref_buffer_.size();
+        // v47: store the ORIGINAL playback samples verbatim (official
+        // box-lite style). Input and output are both 24 kHz now, so the
+        // reference is 1:1 with the mic and needs no decimation. AudioService
+        // resamples the mic+ref pair together down to 16 kHz for the AFE.
+        if (ref_write_pos_ - ref_read_pos_ + samples > ref_buffer_.size()) {
+            const size_t overflow = ref_write_pos_ + samples - ref_buffer_.size();
             ref_read_pos_ = std::max(ref_read_pos_, overflow);
         }
         if (ref_read_pos_ > 0) {
@@ -226,8 +217,8 @@ int S3CamDualMicCodec::Write(const int16_t* data, int samples) {
             ref_write_pos_ -= ref_read_pos_;
             ref_read_pos_ = 0;
         }
-        memcpy(ref_buffer_.data() + ref_write_pos_, ref_data.data(), ref_count * sizeof(int16_t));
-        ref_write_pos_ += ref_count;
+        memcpy(ref_buffer_.data() + ref_write_pos_, data, samples * sizeof(int16_t));
+        ref_write_pos_ += samples;
     }
 
     return bytes_written / sizeof(int32_t);

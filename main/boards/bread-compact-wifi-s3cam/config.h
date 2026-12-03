@@ -4,10 +4,11 @@
 #include <driver/gpio.h>
 #include <driver/uart.h>
 
-#define AUDIO_INPUT_SAMPLE_RATE  16000
-// v44: restore 24 kHz output so server TTS (24 kHz Opus) plays without a
-// per-frame resample. The dual-mic codec downsamples playback to 16 kHz
-// internally for the AEC reference channel.
+// v47: input and output both 24 kHz, aligned with the official box-lite codec.
+// The playback AEC reference is stored verbatim at 24 kHz, 1:1 with the mic.
+// AudioService resamples the mic+ref pair down to 16 kHz for the AFE (it is
+// hardcoded to 16 kHz), and decodes 24 kHz server TTS with no output resample.
+#define AUDIO_INPUT_SAMPLE_RATE  24000
 #define AUDIO_OUTPUT_SAMPLE_RATE 24000
 
 // 如果使用 Duplex I2S 模式，请注释下面一行
