@@ -15,6 +15,16 @@
 #include <driver/gpio.h>
 #include <driver/i2c_master.h>
 #include <driver/spi_master.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+
+// ESP32-S3 内置电容触摸：TOUCH1/2/3 分别接 GPIO7/13/3（touch channel 与 GPIO 号相同）
+#if __has_include("driver/touch_pad.h")
+#define CPF_HAS_CAP_TOUCH 1
+#include "driver/touch_pad.h"
+#else
+#define CPF_HAS_CAP_TOUCH 0
+#endif
 
 #define TAG "cpf_boxaudio_0_85"
 
@@ -26,6 +36,103 @@ private:
     Button function_button_;
     // 功放使能极性：true = 高电平有效，双击 BOOT 可切换并实测
     bool pa_active_high_ = true;
+
+#if CPF_HAS_CAP_TOUCH
+    struct TouchCtx {
+        touch_pad_t pads[3];
+        uint32_t baseline[3];
+    };
+#else
+    Button touch1_button_, touch2_button_, touch3_button_;
+#endif
+
+    // 三个电容触摸按键：按下切换对话状态（唤醒/打断）
+    void InitializeTouchButtons() {
+#if CPF_HAS_CAP_TOUCH
+        touch_pad_t pads[3] = {
+            static_cast<touch_pad_t>(TOUCH1_BUTTON_GPIO),
+            static_cast<touch_pad_t>(TOUCH2_BUTTON_GPIO),
+            static_cast<touch_pad_t>(TOUCH3_BUTTON_GPIO),
+        };
+        if (touch_pad_init() != ESP_OK) {
+            ESP_LOGW(TAG, "touch_pad_init failed, touch keys disabled");
+            return;
+        }
+#ifdef TOUCH_FSM_MODE_TIMER
+        touch_pad_set_fsm_mode(TOUCH_FSM_MODE_TIMER);
+#else
+        // 枚举 TIMER 值固定为 1，保证触摸 FSM 持续采样
+        touch_pad_set_fsm_mode(static_cast<touch_fsm_mode_t>(1));
+#endif
+        for (int i = 0; i < 3; i++) {
+            touch_pad_config(pads[i]);
+        }
+        vTaskDelay(pdMS_TO_TICKS(150));
+
+        auto* ctx = new TouchCtx();
+        for (int i = 0; i < 3; i++) {
+            ctx->pads[i] = pads[i];
+            uint32_t sum = 0, samples = 0;
+            for (int k = 0; k < 10; k++) {
+                uint32_t v = 0;
+                if (touch_pad_read_raw_data(pads[i], &v) == ESP_OK && v > 0) {
+                    sum += v;
+                    samples++;
+                }
+                vTaskDelay(pdMS_TO_TICKS(12));
+            }
+            ctx->baseline[i] = samples ? (sum / samples) : 0;
+            ESP_LOGI(TAG, "Touch ch%d baseline=%u", (int)pads[i], (unsigned)ctx->baseline[i]);
+        }
+        xTaskCreatePinnedToCore(TouchPollTask, "cpf_touch", 3072, ctx, 3, nullptr, 1);
+        ESP_LOGI(TAG, "Capacitive touch keys enabled (GPIO7/13/3)");
+#else
+        auto toggle = []() { Application::GetInstance().ToggleChatState(); };
+        touch1_button_.OnClick(toggle);
+        touch2_button_.OnClick(toggle);
+        touch3_button_.OnClick(toggle);
+        ESP_LOGI(TAG, "GPIO touch keys enabled (fallback)");
+#endif
+    }
+
+#if CPF_HAS_CAP_TOUCH
+    static void TouchPollTask(void* arg) {
+        auto* ctx = static_cast<TouchCtx*>(arg);
+        uint8_t hit[3] = {0, 0, 0};
+        bool pressed[3] = {false, false, false};
+        while (true) {
+            for (int i = 0; i < 3; i++) {
+                uint32_t v = 0;
+                if (touch_pad_read_raw_data(ctx->pads[i], &v) != ESP_OK || v == 0) {
+                    continue;
+                }
+                uint32_t base = ctx->baseline[i];
+                if (base == 0) {
+                    ctx->baseline[i] = v;
+                    continue;
+                }
+                int32_t diff = (int32_t)v - (int32_t)base;
+                if (diff < 0) diff = -diff;
+                uint32_t thr = base / 40;
+                if (thr < 25) thr = 25;
+                if ((uint32_t)diff > thr) {
+                    if (!pressed[i] && ++hit[i] >= 3) {
+                        pressed[i] = true;
+                        ESP_LOGI(TAG, "Touch ch%d ACTIVE raw=%u base=%u",
+                                 (int)ctx->pads[i], (unsigned)v, (unsigned)base);
+                        Application::GetInstance().ToggleChatState();
+                    }
+                } else {
+                    hit[i] = 0;
+                    pressed[i] = false;
+                    // 缓慢跟随环境漂移
+                    ctx->baseline[i] = (base * 63 + v) / 64;
+                }
+            }
+            vTaskDelay(pdMS_TO_TICKS(25));
+        }
+    }
+#endif
 
     // 功放使能脚由板型直接常控，避免 codec 驱动在 open/close 时关断或极性相反
     void InitializePa() {
@@ -152,13 +259,20 @@ private:
 public:
     CpfBoxAudioBoard()
         : boot_button_(BOOT_BUTTON_GPIO),
-          function_button_(FUNCTION_BUTTON_GPIO) {
+          function_button_(FUNCTION_BUTTON_GPIO)
+#if !CPF_HAS_CAP_TOUCH
+        , touch1_button_(TOUCH1_BUTTON_GPIO, true)
+        , touch2_button_(TOUCH2_BUTTON_GPIO, true)
+        , touch3_button_(TOUCH3_BUTTON_GPIO, true)
+#endif
+    {
         InitializePowerDet();
         InitializePa();
         InitializeI2c();
         InitializeSpi();
         InitializeLcdDisplay();
         InitializeButtons();
+        InitializeTouchButtons();
         InitializeTools();
         GetBacklight()->RestoreBrightness();
     }
