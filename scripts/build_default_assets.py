@@ -858,10 +858,25 @@ def get_emoji_collection_path(default_emoji_collection, noto_fonts_path, project
     Supports:
     - PNG emoji collections from noto-fonts (e.g., noto-color-emoji_32)
     - Otto GIF emoji collection (otto-gif)
+    - Board-local GIF collections (prefix: board-gif:<relative/path>)
     """
     if not default_emoji_collection:
         return None
-    
+
+    # Board-local GIF collection, e.g. board-gif:main/boards/cpf/cpf-boxaudio-0.85/emoji
+    if default_emoji_collection.startswith('board-gif:'):
+        rel = default_emoji_collection.split(':', 1)[1]
+        if project_root:
+            board_gif_path = os.path.join(project_root, rel)
+            if os.path.exists(board_gif_path):
+                return board_gif_path
+            else:
+                print(f"Warning: board GIF emoji directory not found: {board_gif_path}")
+                return None
+        else:
+            print("Warning: project_root not provided, cannot locate board GIF collection")
+            return None
+
     # Special handling for otto-gif collection
     if default_emoji_collection == 'otto-gif':
         if project_root:

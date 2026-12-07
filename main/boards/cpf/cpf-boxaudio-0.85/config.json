@@ -1,0 +1,16 @@
+{
+    "manufacturer": "cpf",
+    "type": "cpf-boxaudio-0.85",
+    "target": "esp32s3",
+    "builds": [
+        {
+            "name": "cpf-boxaudio-0.85",
+            "sdkconfig_append": [
+                "CONFIG_USE_DEVICE_AEC=y",
+                "CONFIG_USE_WECHAT_MESSAGE_STYLE=n",
+                "CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y",
+                "CONFIG_PARTITION_TABLE_CUSTOM_FILENAME=\"partitions/v2/16m.csv\""
+            ]
+        }
+    ]
+}
