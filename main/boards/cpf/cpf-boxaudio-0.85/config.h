@@ -4,6 +4,7 @@
 #include <driver/gpio.h>
 
 // 双麦 ES7210 (4ch) + ES8311 功放，24kHz 输入含参考通道用于 AEC
+// 语言与唤醒词由 CI 构建参数指定：zh-CN + nihaoxiaozhi（你好小智）
 #define AUDIO_INPUT_SAMPLE_RATE  24000
 #define AUDIO_OUTPUT_SAMPLE_RATE 24000
 #define AUDIO_INPUT_REFERENCE    true
