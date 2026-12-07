@@ -21,7 +21,11 @@
 // ESP32-S3 内置电容触摸：TOUCH1/2/3 分别接 GPIO7/13/3（touch channel 与 GPIO 号相同）
 #if __has_include("driver/touch_pad.h")
 #define CPF_HAS_CAP_TOUCH 1
+// IDF 6.1 把 legacy 触摸 API 标为 deprecated，项目开启 -Werror=cpp，需就地抑制
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wcpp"
 #include "driver/touch_pad.h"
+#pragma GCC diagnostic pop
 #else
 #define CPF_HAS_CAP_TOUCH 0
 #endif
