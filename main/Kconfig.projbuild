@@ -136,9 +136,6 @@ choice BOARD_TYPE
         Select the physical board hardware implementation.
         The OTA board type and firmware variant name are configured separately.
 
-    config BOARD_TYPE_CPF_BOXAUDIO_0_85
-        bool "CPF BoxAudio 0.85inch dual-mic (双目双麦圆屏)"
-        depends on IDF_TARGET_ESP32S3
     config BOARD_TYPE_ATK_DNESP32S3
         bool "Alientek ATK-DNESP32S3 Development Board (正点原子)"
         depends on IDF_TARGET_ESP32S3
@@ -189,6 +186,9 @@ choice BOARD_TYPE
         depends on IDF_TARGET_ESP32S3
     config BOARD_TYPE_CHD_ESP32S3_EYE
         bool "CHD ESP32-S3-EYE (虫洞)"
+        depends on IDF_TARGET_ESP32S3
+    config BOARD_TYPE_CPF_BOXAUDIO_0_85
+        bool "CPF BoxAudio 0.85inch dual-mic (双目双麦圆屏)"
         depends on IDF_TARGET_ESP32S3
     config BOARD_TYPE_CYBERAI_VOCAT_V2_0
         bool "Cyberai-Vocat-V2.0"
