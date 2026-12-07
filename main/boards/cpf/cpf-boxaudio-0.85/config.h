@@ -18,7 +18,10 @@
 #define AUDIO_I2S_GPIO_DOUT GPIO_NUM_16
 
 // 功放与 codec I2C
-#define AUDIO_CODEC_PA_PIN       GPIO_NUM_5
+// 功放使能改由板型直接常控，避开 esp_codec_dev 的 PA 开关时序/极性
+// 注意：AUDIO_CODEC_PA_PIN 设为 NC 后不再由 codec 驱动控制
+#define AUDIO_CODEC_PA_PIN       GPIO_NUM_NC
+#define AUDIO_PA_ENABLE_PIN      GPIO_NUM_5
 #define AUDIO_CODEC_I2C_SDA_PIN  GPIO_NUM_1
 #define AUDIO_CODEC_I2C_SCL_PIN  GPIO_NUM_2
 #define AUDIO_CODEC_ES8311_ADDR  ES8311_CODEC_DEFAULT_ADDR

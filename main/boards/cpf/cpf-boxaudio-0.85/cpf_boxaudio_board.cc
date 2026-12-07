@@ -24,6 +24,21 @@ private:
     LcdDisplay* display_ = nullptr;
     Button boot_button_;
     Button function_button_;
+    // 功放使能极性：true = 高电平有效，双击 BOOT 可切换并实测
+    bool pa_active_high_ = true;
+
+    // 功放使能脚由板型直接常控，避免 codec 驱动在 open/close 时关断或极性相反
+    void InitializePa() {
+        gpio_config_t cfg = {};
+        cfg.pin_bit_mask = 1ULL << AUDIO_PA_ENABLE_PIN;
+        cfg.mode = GPIO_MODE_OUTPUT;
+        cfg.pull_up_en = GPIO_PULLUP_DISABLE;
+        cfg.pull_down_en = GPIO_PULLDOWN_DISABLE;
+        cfg.intr_type = GPIO_INTR_DISABLE;
+        ESP_ERROR_CHECK(gpio_config(&cfg));
+        gpio_set_level(AUDIO_PA_ENABLE_PIN, 1);
+        ESP_LOGI(TAG, "PA GPIO%d held HIGH (always-on)", AUDIO_PA_ENABLE_PIN);
+    }
 
     // 电源开关检测脚：开机必须拉低，否则屏幕/功放不供电
     void InitializePowerDet() {
@@ -102,8 +117,16 @@ private:
             app.ToggleChatState();
         });
         boot_button_.OnDoubleClick([this]() {
-            auto backlight = Board::GetInstance().GetBacklight();
-            backlight->SetBrightness(backlight->brightness() == 0 ? 100 : 0);
+            // 诊断：切换功放使能极性、音量拉满、立刻播一段测试音
+            pa_active_high_ = !pa_active_high_;
+            gpio_set_level(AUDIO_PA_ENABLE_PIN, pa_active_high_ ? 1 : 0);
+            auto codec = Board::GetInstance().GetAudioCodec();
+            codec->SetOutputVolume(100);
+            ESP_LOGI(TAG, "PA polarity -> %s, level=%d, volume=100",
+                     pa_active_high_ ? "HIGH" : "LOW", gpio_get_level(AUDIO_PA_ENABLE_PIN));
+            Application::GetInstance().PlaySound(Lang::Sounds::OGG_POPUP);
+            std::string msg = std::string("PA ") + (pa_active_high_ ? "HIGH" : "LOW") + " VOL 100";
+            display_->ShowNotification(msg.c_str());
         });
         boot_button_.OnLongPress([this]() {
             EnterWifiConfigMode();
@@ -131,6 +154,7 @@ public:
         : boot_button_(BOOT_BUTTON_GPIO),
           function_button_(FUNCTION_BUTTON_GPIO) {
         InitializePowerDet();
+        InitializePa();
         InitializeI2c();
         InitializeSpi();
         InitializeLcdDisplay();
