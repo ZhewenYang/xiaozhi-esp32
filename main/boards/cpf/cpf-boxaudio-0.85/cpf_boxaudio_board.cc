@@ -54,10 +54,13 @@ private:
     // 三个电容触摸按键：按下切换对话状态（唤醒/打断）
     void InitializeTouchButtons() {
 #if CPF_HAS_CAP_TOUCH
+        // ESP32-S3 的 touch_pad_t 是通道号 0..14，对应 GPIO(channel+1)。
+        // 之前直接把 GPIO 号当通道，实际读的是 GPIO8/14/4 三个浮空脚，
+        // 基线出现 160 万~300 万的饱和值，手指按真电极自然毫无反应。
         touch_pad_t pads[3] = {
-            static_cast<touch_pad_t>(TOUCH1_BUTTON_GPIO),
-            static_cast<touch_pad_t>(TOUCH2_BUTTON_GPIO),
-            static_cast<touch_pad_t>(TOUCH3_BUTTON_GPIO),
+            static_cast<touch_pad_t>(TOUCH1_BUTTON_GPIO - 1),  // GPIO7  -> ch6
+            static_cast<touch_pad_t>(TOUCH2_BUTTON_GPIO - 1),  // GPIO13 -> ch12
+            static_cast<touch_pad_t>(TOUCH3_BUTTON_GPIO - 1),  // GPIO3  -> ch2
         };
         if (touch_pad_init() != ESP_OK) {
             ESP_LOGW(TAG, "touch_pad_init failed, touch keys disabled");
