@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "board.h"
+#include "sdkconfig.h"
 
 #define TAG "LcdDisplay"
 
@@ -78,8 +79,17 @@ LcdDisplay::LcdDisplay(esp_lcd_panel_io_handle_t panel_io, esp_lcd_panel_handle_
     InitializeLcdThemes();
 
     // Load theme from settings
+#if defined(CONFIG_BOARD_TYPE_CPF_BOXAUDIO_0_85)
+    // 圆屏 GIF 表情为透明底，固定使用暗色主题还原黑色（无色）底色。
+    // 不读取 settings，避免旧的 light 记录让表情出现白底。
+    std::string theme_name = "dark";
+    ESP_LOGI(TAG, "CPF board override compiled in: forcing dark theme");
+#else
     Settings settings("display", false);
     std::string theme_name = settings.GetString("theme", "light");
+    ESP_LOGW(TAG, "CPF override NOT compiled (macro missing), theme from NVS");
+#endif
+    ESP_LOGI(TAG, "Display theme selected: %s", theme_name.c_str());
     current_theme_ = LvglThemeManager::GetInstance().GetTheme(theme_name);
 
     // Create a timer to hide the preview image

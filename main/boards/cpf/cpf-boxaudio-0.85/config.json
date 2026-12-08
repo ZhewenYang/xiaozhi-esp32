@@ -1,0 +1,15 @@
+{
+    "manufacturer": "cpf",
+    "type": "cpf-boxaudio-0.85",
+    "target": "esp32s3",
+    "builds": [
+        {
+            "name": "cpf-boxaudio-0.85",
+            "sdkconfig_append": [
+                "CONFIG_USE_DEVICE_AEC=y",
+                "CONFIG_USE_WECHAT_MESSAGE_STYLE=n",
+                "CONFIG_TOUCH_SUPPRESS_DEPRECATE_WARN=y"
+            ]
+        }
+    ]
+}

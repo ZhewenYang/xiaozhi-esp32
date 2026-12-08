@@ -95,7 +95,13 @@ jobs:
           if [[ "$BUILD_OPTIONS_JSON" != "null" && -n "$BUILD_OPTIONS_JSON" ]]; then
             OPTIONS+=(--build-options-json "$BUILD_OPTIONS_JSON")
           fi
-          python scripts/build.py "$BOARD" --name "$VARIANT" "${OPTIONS[@]}"
+          LANG_OPTS=()
+          if [[ "$BOARD" == cpf/* ]]; then
+            # zh-CN 默认自动选择"你好小智"唤醒词；显式 --wake-word 会选中
+            # 不兼容的 wn9_nihaoxiaozhi_tts 模型导致启动崩溃，故不指定。
+            LANG_OPTS=(--language zh-CN)
+          fi
+          python scripts/build.py "$BOARD" --name "$VARIANT" "${LANG_OPTS[@]}" "${OPTIONS[@]}"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
