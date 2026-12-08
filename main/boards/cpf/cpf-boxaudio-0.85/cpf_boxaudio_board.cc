@@ -18,8 +18,13 @@
 #include <driver/spi_master.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <vector>
+#include <cmath>
+#include <cstdint>
 
-// ESP32-S3 内置电容触摸：TOUCH1/2/3 分别接 GPIO7/13/3（touch channel 与 GPIO 号相同）
+// ESP32-S3 内置电容触摸：TOUCH1/2/3 分别接 GPIO7/13/3
+// IDF 头文件 soc/touch_sensor_channel.h 明确 TOUCH_PAD_NUMn_GPIO_NUM == n，
+// 即通道号就等于 GPIO 号，不能做 GPIO-1 换算。
 #if __has_include("driver/touch_pad.h")
 #define CPF_HAS_CAP_TOUCH 1
 // IDF 6.1 把 legacy 触摸 API 标为 deprecated，项目开启 -Werror=cpp，需就地抑制
@@ -39,8 +44,6 @@ private:
     LcdDisplay* display_ = nullptr;
     Button boot_button_;
     Button function_button_;
-    // 功放使能极性：true = 高电平有效，双击 BOOT 可切换并实测
-    bool pa_active_high_ = true;
 
 #if CPF_HAS_CAP_TOUCH
     struct TouchCtx {
@@ -54,13 +57,13 @@ private:
     // 三个电容触摸按键：按下切换对话状态（唤醒/打断）
     void InitializeTouchButtons() {
 #if CPF_HAS_CAP_TOUCH
-        // ESP32-S3 的 touch_pad_t 是通道号 0..14，对应 GPIO(channel+1)。
-        // 之前直接把 GPIO 号当通道，实际读的是 GPIO8/14/4 三个浮空脚，
-        // 基线出现 160 万~300 万的饱和值，手指按真电极自然毫无反应。
+        // 通道号 == GPIO 号（ESP32-S3 soc/touch_sensor_channel.h）
+        // 旧版曾误改成 GPIO-1，实际读的是 GPIO6/12/2，其中 GPIO2 还是 I2C SCL。
+        // 基线饱和值 160万~300万 的真正原因是没有 touch_pad_fsm_start()。
         touch_pad_t pads[3] = {
-            static_cast<touch_pad_t>(TOUCH1_BUTTON_GPIO - 1),  // GPIO7  -> ch6
-            static_cast<touch_pad_t>(TOUCH2_BUTTON_GPIO - 1),  // GPIO13 -> ch12
-            static_cast<touch_pad_t>(TOUCH3_BUTTON_GPIO - 1),  // GPIO3  -> ch2
+            static_cast<touch_pad_t>(TOUCH1_BUTTON_GPIO),  // GPIO7  -> ch7
+            static_cast<touch_pad_t>(TOUCH2_BUTTON_GPIO),  // GPIO13 -> ch13
+            static_cast<touch_pad_t>(TOUCH3_BUTTON_GPIO),  // GPIO3  -> ch3
         };
         if (touch_pad_init() != ESP_OK) {
             ESP_LOGW(TAG, "touch_pad_init failed, touch keys disabled");
@@ -157,22 +160,50 @@ private:
     }
 #endif
 
-    // 功放使能脚由板型直接常控，避免 codec 驱动在 open/close 时关断或极性相反
+    // 功放使能脚：按原厂文档交给 es8311_codec_cfg.pa_pin / esp_codec_dev 管理。
+    // EnableOutput(true) -> esp_codec_dev_open -> PA 拉高；close -> PA 拉低。
+    // 板型不再手动 gpio_config / gpio_set_level，避免与 codec 抢同一个 GPIO。
     void InitializePa() {
-        gpio_config_t cfg = {};
-        cfg.pin_bit_mask = 1ULL << AUDIO_PA_ENABLE_PIN;
-        cfg.mode = GPIO_MODE_OUTPUT;
-        cfg.pull_up_en = GPIO_PULLUP_DISABLE;
-        cfg.pull_down_en = GPIO_PULLDOWN_DISABLE;
-        cfg.intr_type = GPIO_INTR_DISABLE;
-        ESP_ERROR_CHECK(gpio_config(&cfg));
-        // 极性由双击 BOOT 切换并持久化到 NVS，避免每次上电都要重按
-        Settings settings("cpf_pa", false);
-        pa_active_high_ = settings.GetInt("polarity", 1) != 0;
-        gpio_set_level(AUDIO_PA_ENABLE_PIN, pa_active_high_ ? 1 : 0);
-        ESP_LOGI(TAG, "PA GPIO%d held %s (always-on), level=%d",
-                 AUDIO_PA_ENABLE_PIN, pa_active_high_ ? "HIGH" : "LOW",
-                 gpio_get_level(AUDIO_PA_ENABLE_PIN));
+        ESP_LOGI(TAG, "PA GPIO%d managed by esp_codec_dev (factory default)", AUDIO_CODEC_PA_PIN);
+    }
+
+    // 开机自动扬声器诊断：不依赖任何按键操作，绕开 OGG 解码与事件队列，
+    // 直接把 1kHz 正弦 PCM 推到 I2S，并分别用 PA 低/高电平各播 1 秒。
+    // 用户只要上电听：哪一段响 = 哪种极性正确；全部不响 = ES8311/功放供电链路问题。
+    static void SpeakerTestTask(void* arg) {
+        int delay_ms = (int)(intptr_t)arg;
+        if (delay_ms > 0) {
+            vTaskDelay(pdMS_TO_TICKS(delay_ms));
+        }
+        auto* codec = Board::GetInstance().GetAudioCodec();
+        codec->EnableOutput(true);          // 必须先 open，SetOutputVolume 才能写 codec 寄存器
+        codec->SetOutputVolume(100);
+        std::vector<int16_t> buf(480);
+        const double kPi = 3.14159265358979323846;
+        const double sr = 24000.0;
+        for (int pass = 0; pass < 2; pass++) {
+            for (int lvl = 0; lvl < 2; lvl++) {
+                gpio_set_level(AUDIO_PA_ENABLE_PIN, lvl);
+                uint32_t n = 0;
+                for (int c = 0; c < 50; c++) {  // 50 x 20ms = 1 秒
+                    for (int i = 0; i < 480; i++, n++) {
+                        buf[i] = (int16_t)(12000.0 * sin(2.0 * kPi * 1000.0 * n / sr));
+                    }
+                    codec->OutputData(buf);
+                }
+                ESP_LOGI(TAG, "SPEAKER TEST pass=%d PA=%d level=%d written=24000 samples",
+                         pass, lvl, (int)gpio_get_level(AUDIO_PA_ENABLE_PIN));
+            }
+        }
+        codec->EnableOutput(false);
+        ESP_LOGI(TAG, "SPEAKER TEST finished (4 x 1s tone)");
+        vTaskDelete(nullptr);
+    }
+
+    void StartSpeakerTest(int delay_ms = 7000) {
+        xTaskCreatePinnedToCore(SpeakerTestTask, "cpf_spk_test", 3072,
+                                (void*)(intptr_t)delay_ms, 3, nullptr, 1);
+        ESP_LOGI(TAG, "Speaker self-test scheduled (+%d ms)", delay_ms);
     }
 
     // 电源开关检测脚：开机必须拉低，否则屏幕/功放不供电
@@ -252,18 +283,13 @@ private:
             app.ToggleChatState();
         });
         boot_button_.OnDoubleClick([this]() {
-            // 诊断：切换功放使能极性、音量拉满、立刻播一段测试音
-            pa_active_high_ = !pa_active_high_;
-            gpio_set_level(AUDIO_PA_ENABLE_PIN, pa_active_high_ ? 1 : 0);
-            Settings pa_settings("cpf_pa", true);
-            pa_settings.SetInt("polarity", pa_active_high_ ? 1 : 0);
-            auto codec = Board::GetInstance().GetAudioCodec();
-            codec->SetOutputVolume(100);
-            ESP_LOGI(TAG, "PA polarity -> %s, level=%d, volume=100",
-                     pa_active_high_ ? "HIGH" : "LOW", gpio_get_level(AUDIO_PA_ENABLE_PIN));
-            Application::GetInstance().PlaySound(Lang::Sounds::OGG_POPUP);
-            std::string msg = std::string("PA ") + (pa_active_high_ ? "HIGH" : "LOW") + " VOL 100";
-            display_->ShowNotification(msg.c_str());
+            // 立即重放 4 段诊断音，并在日志里打印功放脚/输出开关真实状态
+            auto* codec = Board::GetInstance().GetAudioCodec();
+            ESP_LOGI(TAG, "BOOT double click: PA level=%d out_enabled=%d volume=%d",
+                     (int)gpio_get_level(AUDIO_PA_ENABLE_PIN),
+                     (int)codec->output_enabled(), (int)codec->output_volume());
+            StartSpeakerTest(0);
+            display_->ShowNotification("SPEAKER TEST 4s");
         });
         boot_button_.OnLongPress([this]() {
             EnterWifiConfigMode();
@@ -305,10 +331,12 @@ public:
         InitializeTouchButtons();
         InitializeTools();
         GetBacklight()->RestoreBrightness();
+        StartSpeakerTest();
     }
 
     virtual AudioCodec* GetAudioCodec() override {
-        // ES7210 双麦 + ES8311 功放，AEC 参考通道开启
+        // ES7210 双麦 + ES8311 功放，AEC 参考通道开启，PA 由 codec 驱动控制
+        ESP_LOGI(TAG, "Audio codec PA pin = GPIO%d (esp_codec_dev controlled)", AUDIO_CODEC_PA_PIN);
         static BoxAudioCodec audio_codec(
             i2c_bus_,
             AUDIO_INPUT_SAMPLE_RATE,

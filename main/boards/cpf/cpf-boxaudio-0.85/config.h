@@ -17,10 +17,10 @@
 #define AUDIO_I2S_GPIO_DIN  GPIO_NUM_18
 #define AUDIO_I2S_GPIO_DOUT GPIO_NUM_16
 
-// 功放与 codec I2C
-// 功放使能改由板型直接常控，避开 esp_codec_dev 的 PA 开关时序/极性
-// 注意：AUDIO_CODEC_PA_PIN 设为 NC 后不再由 codec 驱动控制
-#define AUDIO_CODEC_PA_PIN       GPIO_NUM_NC
+// 功放与 codec I2C —— 严格按原厂文档：PA 使能脚为 GPIO5，
+// 交给 es8311_codec / esp_codec_dev 原生控制（open 时使能、close 时关断）。
+// 之前改成 GPIO_NUM_NC 并在板型里手动常拉高，破坏了 ES8311 与功放的时序，是没声音的主因。
+#define AUDIO_CODEC_PA_PIN       GPIO_NUM_5
 #define AUDIO_PA_ENABLE_PIN      GPIO_NUM_5
 #define AUDIO_CODEC_I2C_SDA_PIN  GPIO_NUM_1
 #define AUDIO_CODEC_I2C_SCL_PIN  GPIO_NUM_2
