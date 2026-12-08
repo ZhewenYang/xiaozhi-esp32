@@ -83,12 +83,26 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      # 缓存 build/、managed_components 与 ccache：改 2 个 .cc 时只增量编译，
+      # 不再每次从零跑完整 IDF 全量构建（约 10 分钟 -> 2~3 分钟）。
+      - name: Restore IDF build cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/ccache
+            build
+            managed_components
+          key: idf-v61-${{ matrix.ci_name || matrix.full_name }}-${{ hashFiles('main/**/*.cc', 'main/**/*.h', 'main/CMakeLists.txt', 'CMakeLists.txt', 'sdkconfig.defaults*', 'partitions*.csv') }}
+          restore-keys: |
+            idf-v61-${{ matrix.ci_name || matrix.full_name }}-
+
       - name: Build current variant
         shell: bash
         env:
           BOARD: ${{ matrix.board }}
           VARIANT: ${{ matrix.name }}
           BUILD_OPTIONS_JSON: ${{ toJSON(matrix.ci_build_options) }}
+          IDF_CCACHE_ENABLE: 1
         run: |
           source "$IDF_PATH/export.sh"
           OPTIONS=()
